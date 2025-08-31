@@ -1,157 +1,143 @@
-# FHE Weight Trend (Zama FHEVM)
+# Secret Anti‑Stress Mode — Zama FHEVM
 
-A minimal, privacy-first **“weight tracker without the weight”** built on **Zama’s FHEVM**. Each user submits their weight as an encrypted `euint16`. The contract stores only the encrypted current weight and returns an **encrypted trend** when a new value is submitted:
+A privacy‑preserving dApp that turns raw biometrics into a **single yes/no flag** on‑chain. The user encrypts their **heart rate (BPM)** and **stress minutes** from a wearable; the smart contract returns only:
 
-* `0` = **DOWN** (↓)
-* `1` = **SAME** (→, also used for the first submission)
-* `2` = **UP** (↑)
+* `1` — **Break is MANDATORY**
+* `0` — **Break is OPTIONAL**
 
-No raw weights are revealed on-chain. The trend result is made **publicly decryptable** for a simple UI.
+No biometrics are revealed. Only a boolean decision can be decrypted.
+
+> **Network:** Sepolia
+> **Deployed contract:** `0x3b24f1b56e1d63b15de9907790cda6980178a431`
 
 ---
 
 ## ✨ Features
 
-* **Fully homomorphic flow** using `@fhevm/solidity` (official Zama library only)
-* Private storage of the user’s current weight (`euint16`)
-* On submit: encrypted comparison with previous weight → public trend (0/1/2)
-* Optional functions to let a user decrypt their own current weight (via EIP‑712)
-* Clean, CDN-only frontend using **Zama Relayer SDK** + **ethers v6**
+* **Encrypted inputs**: BPM and stress‑minutes are submitted as FHE ciphertexts.
+* **Binary decision only**: contract emits just a yes/no flag, never raw numbers.
+* **Two modes**:
+
+  * **Private** — only the caller can decrypt their flag (`userDecrypt` via EIP‑712).
+  * **Public** — anyone can decrypt the flag (`publicDecrypt`) while biometrics remain private.
+* **Owner‑configurable policy**: thresholds for BPM and Stress + logic **OR/AND**.
+* **Official Zama stack** only: Solidity `@fhevm/solidity/lib/FHE.sol` + Relayer SDK `@zama-fhe/relayer-sdk`.
+* **No FHE in view**: getters return handles, not plaintext values.
 
 ---
 
-## 🧱 Tech Stack
+## 🧱 Architecture
 
-* **Solidity** (`@fhevm/solidity`) — encrypted types and FHE operations
-* **Zama Relayer SDK** (browser, via CDN) — encryption, EIP‑712 user decryption, public decryption
-* **ethers v6** — contract calls
-* **Hardhat** (contracts) — compile/deploy
-* Network: **Sepolia**
+### Smart Contract
 
----
+* **File:** `contracts/AntiStressMode.sol`
+* **Key functions**
 
-## ⚙️ Smart Contract
+  * `checkStressPrivate(externalEuint16 bpm, externalEuint16 stress, bytes proof)` → `ebool`
+  * `checkStressPublic(externalEuint16 bpm, externalEuint16 stress, bytes proof)` → `ebool`
+  * `getMyLastDecisionHandle()` → `bytes32`
+  * Owner: `setPolicy(uint16 bpmThr, uint16 stressThr, uint8 mode)` (0=OR, 1=AND), `setDefaultPolicy()`
+* **ACL**: `FHE.allowThis(...)` for internal reuse, `FHE.allow(..., msg.sender)` for per‑user decryption; `FHE.makePubliclyDecryptable(...)` in Public mode.
 
-Contract: `FHEWeightTrend` (Sepolia)
+### Frontend
 
-```txt
-Address: 0xfbe76c2f2944e73816f23947961a0cbc610bf386
-KMS:     0x1364cBBf2cDF5032C47d8226a6f6FBD2AFCDacAC
-```
-
-### Key storage & logic
-
-* `mapping(address => euint16) _lastWeight;`
-* `mapping(address => bool) _hasWeight;`
-* On `submitWeight(...)`, the contract compares the new encrypted value to the stored one and emits the trend as ciphertext (publicly decryptable).
-
-### Public interface
-
-* `submitWeight(externalEuint16 weightExt, bytes proof) returns (euint8)` — returns encrypted trend; emits `WeightSubmitted(address user, bytes32 trendHandle)`.
-* `hasWeight(address user) view returns (bool)` — whether the user has ever submitted a weight.
-* `getMyWeightHandle() view returns (bytes32)` — your current weight ciphertext handle (for private decryption via Relayer SDK).
-* `makeMyWeightPublic()` — opt‑in to public decryption of your current weight.
-
-> **FHE rules** followed: no FHE ops in view/pure; proper ACL via `FHE.allowThis`, `FHE.allow`, and public trend via `FHE.makePubliclyDecryptable`.
+* **File:** `frontend/public/index.html`
+* **Wallet:** MetaMask (EIP‑1193 via Ethers v6)
+* **Relayer SDK:** `createInstance(SepoliaConfig)`, `createEncryptedInput(...)`, `userDecrypt(...)`/`publicDecrypt(...)`
+* **UI**: clean two‑card layout — **My Check** (top) and **Policy** (bottom)
 
 ---
 
-## 🖥️ Frontend
-
-* Single-page static app (no build needed) under:
-
-```
-frontend/public/index.html
-```
-
-* Uses CDN scripts:
-
-  * `https://cdn.zama.ai/relayer-sdk-js/0.1.2/relayer-sdk-js.js`
-  * `https://cdn.jsdelivr.net/npm/ethers@6.15.0/+esm`
-
-### Hard‑coded frontend constants
-
-Inside `frontend/public/index.html` you’ll see these constants — adjust if you redeploy:
-
-```js
-const CONTRACT_ADDRESS = "0xfbe76c2f2944e73816f23947961a0cbc610bf386";
-const KMS_ADDRESS      = "0x1364cBBf2cDF5032C47d8226a6f6FBD2AFCDacAC";
-const RELAYER_URL      = "https://relayer.testnet.zama.cloud";
-const GATEWAY_URL      = "https://gateway.sepolia.zama.ai/";
-```
-
-> The page is served with `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy` via meta tags; open it over `http(s)://`, not via `file://`.
-
----
-
-## 🚀 Getting Started
-
-### Prerequisites
-
-* Node.js 18+ (for running a dev static server)
-* A browser wallet (MetaMask)
-* Sepolia ETH for gas
-
-### Quick run (static hosting)
-
-Use any static server to serve `frontend/public`:
-
-```bash
-# from repo root
-npx serve frontend/public -l 5173
-# or
-npx http-server frontend/public -p 5173 --cors
-# or
-python3 -m http.server 5173 --directory frontend/public
-```
-
-Open: `http://localhost:5173` and:
-
-1. **Connect Wallet** (the app will switch to Sepolia).
-2. Enter an **integer weight** (`0..65535`).
-3. Click **Submit & Compare** → read the **Trend** (↓ / → / ↑).
-
----
-
-## 🔐 Relayer SDK Notes (frontend)
-
-* Encryption: `relayer.createEncryptedInput(CONTRACT_ADDRESS, user).add16(weight)` → `{ handles, inputProof }`.
-* Submit: `contract.submitWeight(handles[0], inputProof)`.
-* Trend decryption (public): `relayer.publicDecrypt([trendHandle])` → `0|1|2`.
-* (Optional) Private decryption of your weight: `relayer.userDecrypt(...)` with EIP‑712 signature.
-
-**Do not** use deprecated/unsupported packages (e.g. `@fhevm-js/relayer`).
-
----
-
-## 📁 Repo Structure
+## 📁 Project Structure
 
 ```
 ├─ contracts/
-│  └─ FHEWeightTrend.sol
-├─ frontend/
-│  └─ public/
-│     └─ index.html  # CDN-only SPA
-├─ hardhat.config.ts (or .js)
-└─ README.md
+│  └─ AntiStressMode.sol
+├─ scripts/
+│  └─ (optional) deploy scripts
+└─ frontend/
+   └─ public/
+      └─ index.html
 ```
 
 ---
 
-## 🧪 Local Contract (optional)
+## 🚀 Run the Frontend
 
-If you want to develop the contract yourself:
+> No build step required — serve as static files.
 
 ```bash
-npm i
-npx hardhat compile
-# deploy to Sepolia with your script, then update CONTRACT_ADDRESS in index.html
+# 1) Clone your repo
+git clone <YOUR_REPO_URL> anti-stress-mode
+cd anti-stress-mode
+
+# 2) Serve the public folder (choose one)
+# Using npx serve
+npx serve frontend/public
+# Or Python
+python3 -m http.server -d frontend/public 8080
 ```
 
-> Remember: keep using only `@fhevm/solidity/lib/FHE.sol` and configure network via `SepoliaConfig`.
+Open the shown URL, click **Connect Wallet** (Sepolia), enter BPM & stress minutes, then:
 
+* **Encrypt & Check** → contract call
+* **Get My Last Flag** → decrypt your latest flag
+* Toggle **Private/Public** mode as needed
+
+---
+
+## 🧩 Usage
+
+### Owner
+
+1. Connect with the **deployer/owner** wallet.
+2. In **Policy** card:
+
+   * Set thresholds via **Set Policy** (e.g., `BPM ≥ 100`, `Stress ≥ 15`, `mode = OR`).
+   * Or press **Default** once to initialize sensible defaults.
+
+> ⚠ If policy is not set (both thresholds are 0) the contract reverts. Initialize it once as owner.
+
+### Participant
+
+1. Connect MetaMask on **Sepolia**.
+2. Enter your **BPM** and **Stress minutes**.
+3. Click **Encrypt & Check**.
+4. In **Private** mode, approve the EIP‑712 signature when decrypting your flag.
+
+---
+
+## 🔐 Privacy Notes
+
+* Raw biometrics never appear on‑chain; only an **encrypted boolean** is produced.
+* In **Private** mode, only the caller gets decryption rights.
+* In **Public** mode, the boolean is marked `makePubliclyDecryptable` for dashboards.
+* Views return **handles** (`bytes32`) — never plaintext.
+
+---
+
+## 🧪 Troubleshooting
+
+* **CALL\_EXCEPTION / revert**: the owner likely hasn’t set a policy. Use **Default** or **Set Policy**.
+* **Wrong network**: switch MetaMask to **Sepolia**.
+* **Decryption fails**: in Private mode you must approve an EIP‑712 signature for `userDecrypt`.
+
+---
+
+## 📥 Download
+
+* **ZIP (main branch):** `https://github.com/<your-org>/<your-repo>/archive/refs/heads/main.zip`
+* Or click **Code → Download ZIP** on GitHub after you push this project.
+
+---
+
+## 📚 References
+
+* Zama Protocol — FHEVM Solidity & Relayer SDK guides
+* Ethers v6 — MetaMask EIP‑1193 provider
+
+---
 
 ## 📝 License
 
-MIT — feel free to use and adapt.
-
+MIT © You
